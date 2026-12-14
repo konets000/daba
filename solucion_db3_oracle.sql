@@ -1,23 +1,30 @@
 /*
-  DB3 - Sistema de Gestion de Atenciones Medicas
-  Ejecutar en SQL Developer con F5, conectado al usuario del proyecto,
-  despues de ejecutar anexo1_tablas_datos.sql.
+  DB3 - Sistema de Gestión de Atenciones Médicas (Oracle PL/SQL)
 
-  Preparacion opcional, ejecutar como SYS/SYSTEM y reemplazar las iniciales:
-  CREATE USER C##EVA3_WWW_XXX_YYY_ZZZ IDENTIFIED BY "Clave_Segura_123"
-      DEFAULT TABLESPACE USERS TEMPORARY TABLESPACE TEMP;
-  ALTER USER C##EVA3_WWW_XXX_YYY_ZZZ QUOTA UNLIMITED ON USERS;
-  GRANT CONNECT, RESOURCE, CREATE SESSION, CREATE TABLE, CREATE VIEW,
-        ALTER SESSION, CREATE SEQUENCE, CREATE SYNONYM, CREATE DATABASE LINK,
-        CREATE PROCEDURE, CREATE TRIGGER, UNLIMITED TABLESPACE
+  EJECUCIÓN
+  1. Crear el usuario del proyecto (si todavía no existe).
+  2. Conectarse con ese usuario y ejecutar anexo1_tablas_datos.sql.
+  3. Ejecutar este archivo en SQL Developer con F5.
+
+  Usuario de ejemplo (ejecutar como SYS/SYSTEM y reemplazar las iniciales):
+
+  CREATE USER C##EVA3_WWW_XXX_YYY_ZZZ
+    IDENTIFIED BY "Clave_Segura_123"
+    DEFAULT TABLESPACE USERS
+    TEMPORARY TABLESPACE TEMP
+    QUOTA UNLIMITED ON USERS;
+
+  GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE SEQUENCE,
+        CREATE PROCEDURE, CREATE TRIGGER
   TO C##EVA3_WWW_XXX_YYY_ZZZ;
 
-  Luego conectarse con ese usuario y ejecutar el anexo de tablas y datos.
+  No se necesitan los privilegios CREATE DATABASE LINK, CREATE SYNONYM,
+  ALTER SESSION ni UNLIMITED TABLESPACE para este proyecto.
 */
 
 SET SERVEROUTPUT ON;
 
-/* 1. Agregar FECHA_REGISTRO, requerida por el disparador de trazabilidad. */
+/* 1. Preparar FECHA_REGISTRO sin referenciar una columna antes de crearla. */
 DECLARE
     v_existe NUMBER;
 BEGIN
@@ -28,22 +35,24 @@ BEGIN
        AND COLUMN_NAME = 'FECHA_REGISTRO';
 
     IF v_existe = 0 THEN
-        EXECUTE IMMEDIATE 'ALTER TABLE ATENCION ADD (FECHA_REGISTRO TIMESTAMP)';
+        EXECUTE IMMEDIATE
+            'ALTER TABLE ATENCION ADD (FECHA_REGISTRO TIMESTAMP)';
     END IF;
 
-    UPDATE ATENCION
-       SET FECHA_REGISTRO = SYSTIMESTAMP
-     WHERE FECHA_REGISTRO IS NULL;
+    EXECUTE IMMEDIATE
+        'UPDATE ATENCION
+            SET FECHA_REGISTRO = SYSTIMESTAMP
+          WHERE FECHA_REGISTRO IS NULL';
 
     EXECUTE IMMEDIATE
         'ALTER TABLE ATENCION MODIFY (FECHA_REGISTRO DEFAULT SYSTIMESTAMP NOT NULL)';
 END;
 /
 
-/* 2. Crear la secuencia sin reiniciarla en ejecuciones posteriores. */
+/* 2. Crear la secuencia desde el siguiente ATE_ID disponible. */
 DECLARE
-    v_inicio  NUMBER;
-    v_existe  NUMBER;
+    v_inicio NUMBER;
+    v_existe NUMBER;
 BEGIN
     SELECT COUNT(*)
       INTO v_existe
@@ -56,7 +65,7 @@ BEGIN
           FROM ATENCION;
 
         IF v_inicio > 99999999 THEN
-            RAISE_APPLICATION_ERROR(-20001, 'Se alcanzo el maximo de ATE_ID.');
+            RAISE_APPLICATION_ERROR(-20001, 'Se alcanzó el máximo de ATE_ID.');
         END IF;
 
         EXECUTE IMMEDIATE
@@ -83,8 +92,8 @@ BEGIN
 END fn_ExistePaciente;
 /
 
-/* 4. Calcula la edad cumplida. Para nacidos el 29/02, considera el 01/03
-      como aniversario en años no bisiestos. */
+/* 4. Calcula la edad cumplida. Para nacidos el 29/02, el aniversario
+      en años no bisiestos se considera el 01/03. */
 CREATE OR REPLACE FUNCTION fn_CalcularEdad (
     p_fecha_nacimiento IN PACIENTE.FECHA_NACIMIENTO%TYPE
 ) RETURN NUMBER
@@ -105,7 +114,7 @@ BEGIN
 END fn_CalcularEdad;
 /
 
-/* 5. Registra una atencion con los cinco parametros solicitados. */
+/* 5. Registra una atención y valida sus relaciones antes de insertar. */
 CREATE OR REPLACE PROCEDURE sp_RegistrarAtencion (
     p_fecha_atencion IN ATENCION.FECHA_ATENCION%TYPE,
     p_med_run        IN ATENCION.MED_RUN%TYPE,
@@ -118,14 +127,13 @@ IS
     v_existe NUMBER;
 BEGIN
     IF p_fecha_atencion IS NULL THEN
-        RAISE_APPLICATION_ERROR(-20010, 'La fecha de atencion es obligatoria.');
+        RAISE_APPLICATION_ERROR(-20010, 'La fecha de atención es obligatoria.');
     END IF;
 
     IF fn_ExistePaciente(p_pac_run) = 0 THEN
         RAISE_APPLICATION_ERROR(-20011, 'El paciente indicado no existe.');
     END IF;
 
-    /* Comprueba que existan el medico y la especialidad, y que esten asociados. */
     SELECT COUNT(*)
       INTO v_existe
       FROM MEDICO m
@@ -136,7 +144,7 @@ BEGIN
 
     IF v_existe = 0 THEN
         RAISE_APPLICATION_ERROR(-20012,
-            'El medico o la especialidad no existen, o no estan asociados.');
+            'El médico o la especialidad no existen, o no están asociados.');
     END IF;
 
     v_ate_id := SEQ_ATENCION.NEXTVAL;
@@ -149,14 +157,14 @@ BEGIN
         p_costo, p_med_run, p_esp_id, p_pac_run
     );
 
-    DBMS_OUTPUT.PUT_LINE('Atencion registrada. ID: ' || v_ate_id);
+    DBMS_OUTPUT.PUT_LINE('Atención registrada. ID: ' || v_ate_id);
 END sp_RegistrarAtencion;
 /
 
-/* 6. Consulta las atenciones entre dos fechas (ambos extremos incluidos). */
+/* 6. Consulta atenciones en un rango con ambos días extremos incluidos. */
 CREATE OR REPLACE PROCEDURE sp_ConsultarAtenciones (
-    p_fecha_inicio IN DATE,
-    p_fecha_fin    IN DATE,
+    p_fecha_inicio IN ATENCION.FECHA_ATENCION%TYPE,
+    p_fecha_fin    IN ATENCION.FECHA_ATENCION%TYPE,
     p_resultado    OUT SYS_REFCURSOR
 )
 IS
@@ -189,7 +197,7 @@ BEGIN
 END sp_ConsultarAtenciones;
 /
 
-/* 7. Actualiza el sueldo base del medico indicado. */
+/* 7. Actualiza el sueldo base del médico indicado. */
 CREATE OR REPLACE PROCEDURE sp_ActualizarSueldoMedico (
     p_med_run      IN MEDICO.MED_RUN%TYPE,
     p_nuevo_sueldo IN MEDICO.SUELDO_BASE%TYPE
@@ -205,21 +213,20 @@ BEGIN
      WHERE MED_RUN = p_med_run;
 
     IF SQL%ROWCOUNT = 0 THEN
-        RAISE_APPLICATION_ERROR(-20031, 'No existe el medico indicado.');
+        RAISE_APPLICATION_ERROR(-20031, 'No existe el médico indicado.');
     END IF;
 
     DBMS_OUTPUT.PUT_LINE('Sueldo actualizado correctamente.');
 END sp_ActualizarSueldoMedico;
 /
 
-/* 8. Vista simple: datos basicos que necesita el reporte. */
+/* 8. Vista simple con los datos necesarios para los reportes. */
 CREATE OR REPLACE VIEW vw_AtencionesBasicas AS
 SELECT ATE_ID, FECHA_ATENCION, MED_RUN, ESP_ID, COSTO
   FROM ATENCION;
 /
 
-/* 9. Vista compleja: atenciones y costo del dia actual por especialidad.
-      LEFT JOIN conserva tambien las especialidades con total cero. */
+/* 9. Vista diaria: incluye también especialidades sin atenciones (total 0). */
 CREATE OR REPLACE VIEW vw_ReporteDiarioEspecialidad AS
 SELECT e.ESP_ID,
        e.NOMBRE AS ESPECIALIDAD,
@@ -233,25 +240,25 @@ SELECT e.ESP_ID,
  GROUP BY e.ESP_ID, e.NOMBRE;
 /
 
-/* 10. Impide registrar o actualizar atenciones con costo no valido. */
+/* 10. Rechaza costos nulos, cero o negativos en INSERT y UPDATE. */
 CREATE OR REPLACE TRIGGER trg_ValidarCostoAtencion
 BEFORE INSERT OR UPDATE ON ATENCION
 FOR EACH ROW
 BEGIN
     IF :NEW.COSTO IS NULL OR :NEW.COSTO <= 0 THEN
         RAISE_APPLICATION_ERROR(-20040,
-            'Operacion rechazada: el costo debe ser mayor que cero.');
+            'Operación rechazada: el costo debe ser mayor que cero.');
     END IF;
 END trg_ValidarCostoAtencion;
 /
 
-/* 11. Registra la fecha/hora despues del INSERT. El trigger compuesto evita
-       ORA-04091 (tabla mutante) al actualizar ATENCION al finalizar la sentencia. */
+/* 11. Trigger compuesto: actualiza los registros después del INSERT y evita
+       ORA-04091 (tabla mutante), incluso en inserciones de varias filas. */
 CREATE OR REPLACE TRIGGER trg_ActualizarFechaRegistro
 FOR INSERT ON ATENCION
 COMPOUND TRIGGER
     TYPE t_ids IS TABLE OF ATENCION.ATE_ID%TYPE INDEX BY PLS_INTEGER;
-    v_ids t_ids;
+    v_ids   t_ids;
     v_total PLS_INTEGER := 0;
 
     AFTER EACH ROW IS
@@ -272,12 +279,12 @@ COMPOUND TRIGGER
 END trg_ActualizarFechaRegistro;
 /
 
-/* 12. Consulta solicitada para demostrar el uso de la vista compleja. */
+/* 12. Demostración del reporte. */
 SELECT *
   FROM vw_ReporteDiarioEspecialidad
  ORDER BY ESPECIALIDAD;
 
-/* 13. Verificacion de compilacion: USER_ERRORS debe devolver cero filas. */
+/* 13. Verificar que los objetos estén válidos y sin errores de compilación. */
 SELECT OBJECT_NAME, OBJECT_TYPE, STATUS
   FROM USER_OBJECTS
  WHERE OBJECT_NAME IN (
@@ -300,33 +307,44 @@ SELECT NAME, TYPE, LINE, POSITION, TEXT
  )
  ORDER BY NAME, SEQUENCE;
 
-/* Pruebas manuales opcionales (usar ROLLBACK para deshacer cambios):
+/*
+  PRUEBAS MANUALES (ejecutar por separado; usar ROLLBACK para deshacer DML):
 
-   BEGIN
-       sp_RegistrarAtencion(TRUNC(SYSDATE), 3126425, 11574234, 900, 25000);
-   END;
-   /
-   ROLLBACK;
+  -- Registrar una atención (reemplazar por RUN válidos y asociados):
+  BEGIN
+      sp_RegistrarAtencion(TRUNC(SYSDATE), 3126425, 11574234, 900, 25000);
+  END;
+  /
+  ROLLBACK;
 
-   VARIABLE rc REFCURSOR;
-   EXEC sp_ConsultarAtenciones(TRUNC(SYSDATE)-7, TRUNC(SYSDATE), :rc);
-   PRINT rc;
+  -- Consultar los últimos siete días:
+  VARIABLE rc REFCURSOR;
+  EXEC sp_ConsultarAtenciones(TRUNC(SYSDATE)-7, TRUNC(SYSDATE), :rc);
+  PRINT rc;
 
-   SAVEPOINT prueba_sueldo;
-   BEGIN
-       sp_ActualizarSueldoMedico(3126425, 900000);
-   END;
-   /
-   ROLLBACK TO prueba_sueldo;
+  -- Actualizar sueldo (ejecutar con el usuario autorizado):
+  SAVEPOINT prueba_sueldo;
+  EXEC sp_ActualizarSueldoMedico(3126425, 900000);
+  ROLLBACK TO prueba_sueldo;
 
-   -- Debe fallar con ORA-20040:
-   UPDATE ATENCION SET COSTO = 0 WHERE ATE_ID = (SELECT MIN(ATE_ID) FROM ATENCION);
+  -- Debe fallar con ORA-20040:
+  UPDATE ATENCION
+     SET COSTO = 0
+   WHERE ATE_ID = (SELECT MIN(ATE_ID) FROM ATENCION);
 */
 
-/* Control de acceso opcional para el procedimiento de sueldos:
+/*
+  CONTROL DE ACCESO AL PROCEDIMIENTO DE SUELDOS (configurar una vez):
 
-   Como SYS/SYSTEM:       CREATE ROLE ROL_ADMIN_CLINICA;
-   Como propietario:      GRANT EXECUTE ON sp_ActualizarSueldoMedico TO ROL_ADMIN_CLINICA;
-   Como SYS/SYSTEM:       GRANT ROL_ADMIN_CLINICA TO USUARIO_ADMIN;
+  1. Como SYS/SYSTEM:
+       CREATE ROLE ROL_ADMIN_CLINICA;
 
-   Reemplazar USUARIO_ADMIN por la cuenta autorizada. No conceder EXECUTE a PUBLIC. */
+  2. Como propietario del esquema, después de crear el procedimiento:
+       GRANT EXECUTE ON sp_ActualizarSueldoMedico TO ROL_ADMIN_CLINICA;
+
+  3. Como SYS/SYSTEM:
+       GRANT ROL_ADMIN_CLINICA TO USUARIO_ADMIN;
+
+  Reemplazar USUARIO_ADMIN por la cuenta real del administrador. No otorgar
+  EXECUTE a PUBLIC. El propietario del esquema conserva sus privilegios.
+*/
